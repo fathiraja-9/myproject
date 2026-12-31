@@ -11,7 +11,19 @@ const sampleLetters = [
  {id:'sample-1',title:'Untuk kamu, rumah ternyamanku',body:'Terima kasih sudah hadir dan menjadi bagian indah dalam hidupku. Semoga kita selalu punya alasan untuk saling memilih, bahkan pada hari-hari yang tidak mudah.',created_at:'2024-11-21',sender_name:'Fathir'},
  {id:'sample-2',title:'Satu hal yang ingin aku ingatkan',body:'Kamu berharga. Jangan lupa beristirahat, tersenyum, dan menyayangi dirimu sendiri. Aku selalu mendukung langkah baikmu.',created_at:'2026-04-20',sender_name:'Fathir'}
 ];
-function daysTogether(){return Math.max(0,Math.floor((new Date().setHours(0,0,0,0)-ANNIVERSARY.getTime())/86400000));}
+function monthsTogether() {
+  const today = new Date();
+
+  let months =
+    (today.getFullYear() - ANNIVERSARY.getFullYear()) * 12 +
+    (today.getMonth() - ANNIVERSARY.getMonth());
+
+  if (today.getDate() < ANNIVERSARY.getDate()) {
+    months--;
+  }
+
+  return Math.max(0, months);
+}
 function App(){
  const [session,setSession]=useState(null),[profile,setProfile]=useState(null),[relationship,setRelationship]=useState(null),[page,setPage]=useState('home');
  const [letters,setLetters]=useState(sampleLetters),[moments,setMoments]=useState([]),[journey,setJourney]=useState([]),[surprises,setSurprises]=useState([]);
@@ -445,7 +457,18 @@ function RelationshipSetup({signOut,notify,refresh,toast}){const [mode,setMode]=
 }}return <div className="auth-shell"><div className="auth-card"><Brand/><p className="eyebrow">JUST THE TWO OF YOU</p><h1>Hubungkan semesta kalian.</h1><p className="muted">Buat ruang baru, lalu bagikan kode undangan kepada pasangan. Atau masukkan kode yang pasangan berikan.</p>{invite?<><p className="eyebrow">YOUR PRIVATE INVITE CODE</p><h2 style={{letterSpacing:4,color:'#bd7891',textAlign:'center'}}>{invite}</h2><p className="muted">Bagikan kode ini secara pribadi kepada pasangan. Setelah ia bergabung, ruang kalian siap digunakan.</p><button className="primary wide" onClick={()=>navigator.clipboard?.writeText(invite).then(()=>notify('Kode undangan disalin.')).catch(()=>notify('Salin kode undangan secara manual.'))}>Salin kode undangan</button><button className="text-button" onClick={refresh}>Saya sudah mengundang pasangan · Muat ulang</button></>:<><div className="auth-tabs"><button className={mode==='create'?'on':''} onClick={()=>setMode('create')}>Buat ruang</button><button className={mode==='join'?'on':''} onClick={()=>setMode('join')}>Gabung ruang</button></div><form onSubmit={submit}>{mode==='join'&&<label>Kode undangan pasangan<input required value={code} onChange={e=>setCode(e.target.value.toUpperCase())} placeholder="Contoh: A1B2C3D4"/></label>}<button className="primary wide" disabled={busy}>{busy?'Memproses…':mode==='create'?'Buat Our Little Universe ♡':'Gabung ke ruang ♡'}</button></form></>}<button className="text-button" onClick={signOut}>Keluar dari akun</button></div>{toast&&<div className="toast">{toast}</div>}</div>}
 function Brand(){return <div className="brand"><span className="brand-heart">♡</span><span>our little <i>universe</i></span></div>}
 function Home({name,onOpen,onAdd,onMoment}){return <div className="home-page"><div className="hero"><div className="floating f1">♡</div><div className="floating f2">✧</div><p className="eyebrow">A LITTLE SPACE FOR TWO HEARTS</p><h1>Hello, <i>my love.</i></h1><p className="hero-sub">Selamat datang di semesta kecil kita.</p><div className="hero-art"><div className="sun">☼</div><div className="flower flower-a">✿</div><div className="envelope"><span>♡</span></div><div className="flower flower-b">✿</div></div></div>
- <section className="anniversary-card"><div><span className="eyebrow">OUR STORY BEGAN</span><h2> 21 Maret 2026 </h2><p>dan masih terus kita tulis bersama.</p></div><div className="day-count"><strong>{daysTogether()}</strong><span>hari bersama</span></div></section>
+ <section className="anniversary-card">
+  <div>
+    <span className="eyebrow">OUR STORY BEGAN</span>
+    <h2>Maret 2026</h2>
+    <p>akan terus kita tulis bersama selamanya.</p>
+  </div>
+
+  <div className="day-count">
+    <strong>{monthsTogether()}</strong>
+    <span>bulan bersama</span>
+  </div>
+</section>
  <section className="section-heading"><div><p className="eyebrow">A NOTE FOR TODAY</p><h2>Untuk kamu ♡</h2></div><Sparkles size={22}/></section><button className="letter-feature" onClick={onOpen}><span className="mini-envelope">✉</span><span><b>Ada banyak hal yang ingin kusampaikan…</b><small>Buka surat spesialmu</small></span><ArrowRight size={18}/></button>
  <section className="section-heading"><div><p className="eyebrow">MAKE A MEMORY</p><h2>Tambahkan cerita baru</h2></div></section><div className="quick-grid"><button onClick={onAdd}><Mail/><b>Tulis surat</b><small>Ungkapkan isi hati</small></button><button onClick={onMoment}><Camera/><b>Simpan momen</b><small>Abadikan kenangan</small></button></div><p className="footer-note">Made with love, just for us <span>♡</span></p></div>}
 
