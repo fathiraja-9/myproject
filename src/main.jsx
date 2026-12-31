@@ -88,10 +88,45 @@ async function loadData() {
         .order('created_at', { ascending: false })
     ]);
 
-    setLetters(l.data || []);
-    setMoments(m.data || []);
-    setJourney(j.data || []);
-    setSurprises(s.data || []);
+   // Membuat URL baru untuk foto dari Supabase Storage
+async function getMediaUrl(path) {
+  if (!path) return null;
+
+  // Jika sudah berupa URL lengkap, gunakan URL tersebut
+  if (path.startsWith('http')) return path;
+
+  const { data, error } = await supabase.storage
+    .from('memories')
+    .createSignedUrl(path, 3600);
+
+  if (error) {
+    console.error('Gagal membuat URL foto:', error);
+    return null;
+  }
+
+  return data.signedUrl;
+}
+
+// Memperbarui URL seluruh foto Our Moments
+const momentsWithUrls = await Promise.all(
+  (m.data || []).map(async item => ({
+    ...item,
+    image_url: await getMediaUrl(item.image_url)
+  }))
+);
+
+// Memperbarui URL media Little Surprises
+const surprisesWithUrls = await Promise.all(
+  (s.data || []).map(async item => ({
+    ...item,
+    media_url: await getMediaUrl(item.media_url)
+  }))
+);
+
+setLetters(l.data || []);
+setMoments(momentsWithUrls);
+setJourney(j.data || []);
+setSurprises(surprisesWithUrls);
 
   } catch (error) {
     console.error('LOAD DATA ERROR:', error);
