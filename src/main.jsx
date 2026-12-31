@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Heart, House, Mail, Images, CalendarHeart, Gift, LogOut, Plus, Music2, LockKeyhole, Sparkles, Send, X, Camera, ArrowRight } from 'lucide-react';
@@ -30,6 +30,12 @@ function App(){
  const [loading,setLoading]=useState(false),[authMode,setAuthMode]=useState('login'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[displayName,setDisplayName]=useState('');   
  const [modal,setModal]=useState(null),[toast,setToast]=useState(''),[musicOn,setMusicOn]=useState(false);
  const [editingItem,setEditingItem]=useState(null);
+ const [musicTracks,setMusicTracks]=useState([]);
+const [currentTrack,setCurrentTrack]=useState(null);
+const [isPlaying,setIsPlaying]=useState(false);
+const [musicLoading,setMusicLoading]=useState(false);
+const [showMusicLibrary,setShowMusicLibrary]=useState(false);
+const audioRef = useRef(null);
  const demo=!isConfigured;
  useEffect(()=>{if(!supabase){setLoading(false);return;} supabase.auth.getSession().then(({data})=>setSession(data.session)); const {data:{subscription}}=supabase.auth.onAuthStateChange((_e,s)=>setSession(s)); return ()=>subscription.unsubscribe();},[]);
  useEffect(()=>{if(session) loadData(); else {setProfile(null);setRelationship(null);}},[session]);
@@ -80,6 +86,7 @@ async function loadData() {
     console.log('DATA RELATIONSHIP:', rel);
 
     setRelationship(rel);
+    await loadMusicTracks(rel.id);
 
     // Mengambil seluruh konten aplikasi
     const [l, m, j, s] = await Promise.all([
@@ -147,7 +154,206 @@ setSurprises(surprisesWithUrls);
     setLoading(false);
   }
 }
+async function loadMusicTracks(relationshipId) {
+  if (!supabase || !relationshipId) return;
 
+  try {
+    const { data, error } = await supabase
+      .from('music_tracks')
+      .select('*')
+      .eq('relationship_id', relationshipId)
+      .order('sort_order', { ascending: true });
+
+    if (error) throw error;
+
+    const tracksWithUrls = await Promise.all(
+      (data || []).map(async (track) => {
+        const { data: signed, error: signedError } =
+          await supabase.storage
+            .from('music')
+            .createSignedUrl(track.storage_path, 3600);
+
+        if (signedError) {
+          console.error('Gagal membuat URL lagu:', signedError);
+          return { ...track, audio_url: null };
+        }
+
+        return {
+          ...track,
+          audio_url: signed.signedUrl
+        };
+      })
+    );
+
+    setMusicTracks(tracksWithUrls);
+  } catch (error) {
+    console.error('Gagal mengambil daftar lagu:', error);
+    notify('Gagal memuat daftar lagu.');
+  }
+}
+async function uploadMusicTrack(file, title, artist) {
+  if (!relationship || !session?.user) {
+    notify('Hubungkan akun ke ruang berdua terlebih dahulu.');
+    return;
+  }
+
+  if (!file) {
+    notify('Pilih file lagu terlebih dahulu.');
+    return;
+  }
+
+  setMusicLoading(true);
+
+  try {
+    const extension = file.name.split('.').pop();
+    const filePath = `${relationship.id}/${session.user.id}/${crypto.randomUUID()}.${extension}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('music')
+      .upload(filePath, file);
+
+    if (uploadError) throw uploadError;
+
+    const { error: insertError } = await supabase
+      .from('music_tracks')
+      .insert({
+        relationship_id: relationship.id,
+        created_by: session.user.id,
+        title: title || file.name,
+        artist: artist || 'Unknown Artist',
+        storage_path: filePath,
+        sort_order: musicTracks.length
+      });
+
+    if (insertError) throw insertError;
+
+    await loadMusicTracks(relationship.id);
+    notify('Lagu berhasil ditambahkan!');
+  } catch (error) {
+    console.error('Gagal mengunggah lagu:', error);
+    notify('Lagu gagal ditambahkan.');
+  } finally {
+    setMusicLoading(false);
+  }
+}
+async function editMusicTrack(trackId, title, artist) {
+  if (!supabase || !relationship) return;
+
+  try {
+    const { error } = await supabase
+      .from('music_tracks')
+      .update({
+        title: title,
+        artist: artist
+      })
+      .eq('id', trackId)
+      .eq('relationship_id', relationship.id);
+
+    if (error) throw error;
+
+    await loadMusicTracks(relationship.id);
+    notify('Informasi lagu berhasil diperbarui!');
+  } catch (error) {
+    console.error('Gagal mengedit lagu:', error);
+    notify('Gagal mengedit lagu.');
+  }
+}
+
+async function deleteMusicTrack(track) {
+  if (!supabase || !relationship) return;
+
+  const confirmed = window.confirm(
+    `Yakin ingin menghapus lagu "${track.title}"?`
+  );
+
+  if (!confirmed) return;
+
+  try {
+    if (currentTrack?.id === track.id) {
+      audioRef.current?.pause();
+      audioRef.current.src = '';
+      setCurrentTrack(null);
+      setIsPlaying(false);
+    }
+
+    const { error } = await supabase
+      .from('music_tracks')
+      .delete()
+      .eq('id', track.id)
+      .eq('relationship_id', relationship.id);
+
+    if (error) throw error;
+
+    const { error: storageError } = await supabase.storage
+      .from('music')
+      .remove([track.storage_path]);
+
+    if (storageError) {
+      console.error('Gagal menghapus file audio:', storageError);
+    }
+
+    await loadMusicTracks(relationship.id);
+    notify('Lagu berhasil dihapus!');
+  } catch (error) {
+    console.error('Gagal menghapus lagu:', error);
+    notify('Gagal menghapus lagu.');
+  }
+}
+function playMusicTrack(track) {
+  if (!track || !track.audio_url) {
+    notify('Lagu tidak dapat diputar.');
+    return;
+  }
+
+  setCurrentTrack(track);
+  setIsPlaying(true);
+
+  if (audioRef.current) {
+    audioRef.current.src = track.audio_url;
+    audioRef.current.play().catch((error) => {
+      console.error('Audio gagal diputar:', error);
+      setIsPlaying(false);
+      notify('Tekan tombol play untuk memulai musik.');
+    });
+  }
+}
+
+function toggleMusic() {
+  if (!audioRef.current) return;
+
+  if (audioRef.current.paused) {
+    audioRef.current.play()
+      .then(() => setIsPlaying(true))
+      .catch(() => notify('Musik belum dapat diputar.'));
+  } else {
+    audioRef.current.pause();
+    setIsPlaying(false);
+  }
+}
+function playNextTrack() {
+  if (!musicTracks.length) return;
+
+  const currentIndex = musicTracks.findIndex(
+    (track) => track.id === currentTrack?.id
+  );
+
+  const nextIndex = (currentIndex + 1) % musicTracks.length;
+
+  playMusicTrack(musicTracks[nextIndex]);
+}
+
+function playPreviousTrack() {
+  if (!musicTracks.length) return;
+
+  const currentIndex = musicTracks.findIndex(
+    (track) => track.id === currentTrack?.id
+  );
+
+  const previousIndex =
+    (currentIndex - 1 + musicTracks.length) % musicTracks.length;
+
+  playMusicTrack(musicTracks[previousIndex]);
+}
 async function auth(e) {
   e.preventDefault();
 
@@ -431,25 +637,258 @@ journey:<Journey
   onEdit={(item)=>{setEditingItem({table:'journey',...item});setModal('journey')}}
   onDelete={(id)=>deleteItem('journey',id)}
   session={session}/>,
-  surprises:<Surprises
-    items={surprises}
-    onAdd={()=>{setEditingItem(null);setModal('surprise')}}
-    onEdit={(item)=>{setEditingItem({table:'surprise',...item});setModal('surprise')}}
-  onDelete={(id)=>deleteItem('surprise',id)}c
-    session={session}
-    relationship={relationship}
-    profile={profile}
-  />,
+  
+surprises:<Surprises
+  items={surprises}
+  onAdd={()=>{
+    setEditingItem(null);
+    setModal('surprise');
+  }}
+  onEdit={(item)=>{
+    setEditingItem({table:'surprises',...item});
+    setModal('surprise');
+  }}
+  onDelete={(id)=>deleteItem('surprises',id)}
+  session={session}
+  relationship={relationship}
+  profile={profile}
+/>,
 };
 
  if(session && !relationship && !demo) return <RelationshipSetup signOut={signOut} notify={notify} refresh={loadData} toast={toast}/>;
 
- return <div className="app"><header className="topbar"><Brand/><div className="top-actions"><button className="icon-btn" onClick={()=>notify('Pemutar piano akan diaktifkan setelah file musik ditambahkan.')} title="Musik piano"><Music2 size={18}/></button>{session&&<button className="icon-btn" onClick={signOut} title="Keluar"><LogOut size={18}/></button>}</div></header>
+ return <div className="app">
+  <audio
+    ref={audioRef}
+    onEnded={playNextTrack}
+    onPlay={() => setIsPlaying(true)}
+    onPause={() => setIsPlaying(false)}
+  />
+
+  <header className="topbar"><Brand/><div className="top-actions">
+<div style={{display:'flex', alignItems:'center', gap:8}}>
+  <button
+    className="icon-btn"
+    onClick={() => setShowMusicLibrary(true)}
+    title="Music Library"
+  >
+    <Music2 size={18}/>
+  </button>
+
+  <button
+    className="icon-btn"
+    onClick={() => {
+      if (!currentTrack && musicTracks.length > 0) {
+        playMusicTrack(musicTracks[0]);
+      } else {
+        toggleMusic();
+      }
+    }}
+    title={isPlaying ? 'Pause Music' : 'Play Music'}
+  >
+    {isPlaying ? 'Ⅱ' : '▶'}
+  </button>
+</div>
+{session&&<button className="icon-btn" onClick={signOut} title="Keluar"><LogOut size={18}/></button>}</div></header>
  <main><AnimatePresence mode="wait"><motion.div key={page} initial={{opacity:0,y:12}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-8}} transition={{duration:.25}}>{content[page]}</motion.div></AnimatePresence></main>
  <nav className="bottom-nav">{nav.map(({id,label,Icon})=><button key={id} className={page===id?'selected':''} onClick={()=>setPage(id)}><Icon size={19}/><span>{label}</span></button>)}</nav>
- {modal&&<Modal type={modal} close={()=>setModal(null)} save={saveItem} senderName={name}/>} {toast&&<div className="toast">{toast}</div>}
+ {showMusicLibrary && (
+  <MusicLibrary
+    tracks={musicTracks}
+    currentTrack={currentTrack}
+    isPlaying={isPlaying}
+    loading={musicLoading}
+    onClose={() => setShowMusicLibrary(false)}
+    onUpload={uploadMusicTrack}
+    onPlay={playMusicTrack}
+    onToggle={toggleMusic}
+    onNext={playNextTrack}
+onPrevious={playPreviousTrack}
+onEdit={editMusicTrack}
+onDelete={deleteMusicTrack}
+/>
+)}
+{modal&&<Modal
+  type={modal}
+  close={()=>{
+    setModal(null);
+    setEditingItem(null);
+  }}
+  save={saveItem}
+  senderName={name}
+  initialData={editingItem}
+  editId={editingItem?.id}
+/>}
+{toast&&<div className="toast">{toast}</div>}
  {demo&&<div className="demo-note"><LockKeyhole size={14}/> Mode pratinjau · data belum tersimpan ke server</div>}
  </div>;
+}
+function MusicLibrary({
+  tracks,
+  currentTrack,
+  isPlaying,
+  loading,
+  onClose,
+  onUpload,
+  onPlay,
+  onToggle,
+  onNext,
+  onPrevious,
+  onEdit,
+  onDelete
+}) {
+  const [file, setFile] = useState(null);
+  const [title, setTitle] = useState('');
+  const [artist, setArtist] = useState('');
+  const [editingTrack, setEditingTrack] = useState(null);
+
+  async function handleUpload(e) {
+    e.preventDefault();
+
+    if (!file) return;
+
+    await onUpload(file, title, artist);
+
+    setFile(null);
+    setTitle('');
+    setArtist('');
+    e.target.reset();
+  }
+function startEdit(track) {
+  setEditingTrack(track);
+  setTitle(track.title);
+  setArtist(track.artist);
+}
+
+async function handleEdit(e) {
+  e.preventDefault();
+
+  if (!editingTrack) return;
+
+  await onEdit(editingTrack.id, title, artist);
+
+  setEditingTrack(null);
+  setTitle('');
+  setArtist('');
+}
+  return (
+    <div className="music-library">
+      <div className="music-header">
+        <div>
+          <p className="eyebrow">YOUR SHARED PLAYLIST</p>
+          <h2>Our Music ♡</h2>
+          <p>Lagu-lagu yang menjadi bagian cerita kita.</p>
+        </div>
+
+        <button onClick={onClose}>✕</button>
+      </div>
+
+      <form onSubmit={handleUpload} className="music-upload">
+        <h3>Tambahkan lagu</h3>
+
+        <input
+          type="file"
+          accept="audio/*"
+          required
+          onChange={e => setFile(e.target.files[0])}
+        />
+
+        <input
+          type="text"
+          placeholder="Judul lagu"
+          value={title}
+          onChange={e => setTitle(e.target.value)}
+        />
+
+        <input
+          type="text"
+          placeholder="Nama penyanyi"
+          value={artist}
+          onChange={e => setArtist(e.target.value)}
+        />
+
+        <button type="submit" disabled={loading || !file}>
+          {loading ? 'Mengunggah...' : '+ Tambahkan lagu'}
+        </button>
+      </form>
+
+      <div className="music-list">
+        <h3>Daftar lagu ({tracks.length})</h3>
+
+        {tracks.length === 0 ? (
+          <p>Belum ada lagu. Tambahkan lagu pertama kalian ♡</p>
+        ) : (
+          tracks.map(track => (
+  <div className="music-track" key={track.id}>
+    <div>
+      <b>{track.title}</b>
+      <small>{track.artist}</small>
+
+      {editingTrack?.id === track.id && (
+        <form onSubmit={handleEdit}>
+          <input
+            type="text"
+            value={title}
+            onChange={e => setTitle(e.target.value)}
+            placeholder="Judul lagu"
+            required
+          />
+
+          <input
+            type="text"
+            value={artist}
+            onChange={e => setArtist(e.target.value)}
+            placeholder="Nama penyanyi"
+            required
+          />
+
+          <button type="submit">Simpan perubahan</button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setEditingTrack(null);
+              setTitle('');
+              setArtist('');
+            }}
+          >
+            Batal
+          </button>
+        </form>
+      )}
+    </div>
+
+    <div style={{display:'flex', gap:6, flexWrap:'wrap'}}>
+      <button onClick={() => onPlay(track)}>
+        {currentTrack?.id === track.id && isPlaying
+          ? 'Sedang diputar'
+          : '▶ Putar'}
+      </button>
+
+      <button onClick={() => startEdit(track)}>
+        Edit
+      </button>
+
+      <button onClick={() => onDelete(track)}>
+        Hapus
+      </button>
+    </div>
+  </div>
+))
+        )}
+      </div>
+
+      <div className="music-player">
+        <p>{currentTrack?.title || 'Belum ada lagu diputar'}</p>
+
+        <button onClick={onPrevious}>⏮</button>
+        <button onClick={onToggle}>
+          {isPlaying ? '⏸' : '▶'}
+        </button>
+        <button onClick={onNext}>⏭</button>
+      </div>
+    </div>
+  );
 }
 function RelationshipSetup({signOut,notify,refresh,toast}){const [mode,setMode]=useState('create'),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[invite,setInvite]=useState('');async function submit(e){e.preventDefault();setBusy(true);const result=mode==='create'?await supabase.rpc('create_relationship',{p_name:'Our Little Universe',p_anniversary:'2024-11-21'}):await supabase.rpc('join_relationship',{p_invite_code:code});setBusy(false);if(result.error){notify(result.error.message);return;}if(mode==='create'){const row=Array.isArray(result.data)?result.data[0]:result.data;setInvite(row?.invite_code||'');notify('Ruang kalian berhasil dibuat ♡');}else {
   notify('Berhasil bergabung ke ruang berdua ♡');
@@ -583,13 +1022,16 @@ function Journey({items,onAdd,onEdit,onDelete,session}) {
 
 
 
-function Surprises({items,onAdd,session,relationship,profile}) {
+function Surprises({items,onAdd,onEdit,onDelete,session,relationship,profile}) {
   const [opened,setOpened] = useState(null);
   const [revealed,setRevealed] = useState(false);
   const [reactions,setReactions] = useState([]);
   const [comments,setComments] = useState([]);
   const [commentText,setCommentText] = useState('');
   const [sending,setSending] = useState(false);
+  const [activeMenu,setActiveMenu] = useState(null);
+  const [activeCommentMenu,setActiveCommentMenu] = useState(null);
+  const [editingCommentId,setEditingCommentId] = useState(null);
 
   const reactionOptions = ['❤️','🥺','😘','🫂','😍','✨'];
 
@@ -679,38 +1121,103 @@ function Surprises({items,onAdd,session,relationship,profile}) {
     setReactions(data || []);
   }
 
-  async function sendComment(e) {
-    e.preventDefault();
 
-    if (!commentText.trim() || !opened) return;
+async function sendComment(e) {
+  e.preventDefault();
 
-    setSending(true);
+  if (!commentText.trim() || !opened) return;
 
-    const {data,error} = await supabase
-      .from('surprise_comments')
-      .insert({
-        surprise_id:opened.id,
-        relationship_id:relationship.id,
-        created_by:session.user.id,
-        sender_name:
-          profile?.display_name ||
-          session.user.user_metadata?.display_name ||
-          'Someone special',
-        message:commentText.trim()
-      })
-      .select()
-      .single();
+  setSending(true);
 
-    setSending(false);
+  try {
+    let result;
 
-    if (error) {
-      alert(error.message);
-      return;
+    if (editingCommentId) {
+      // Memperbarui komentar milik akun sendiri
+      result = await supabase
+        .from('surprise_comments')
+        .update({
+          message: commentText.trim()
+        })
+        .eq('id', editingCommentId)
+        .eq('created_by', session.user.id)
+        .select()
+        .single();
+    } else {
+      // Menambahkan komentar baru
+      result = await supabase
+        .from('surprise_comments')
+        .insert({
+          surprise_id: opened.id,
+          relationship_id: relationship.id,
+          created_by: session.user.id,
+          sender_name:
+            profile?.display_name ||
+            session.user.user_metadata?.display_name ||
+            'Someone special',
+          message: commentText.trim()
+        })
+        .select()
+        .single();
     }
 
-    setComments(old=>[...old,data]);
+    if (result.error) throw result.error;
+
+    if (editingCommentId) {
+      setComments(old =>
+        old.map(item =>
+          item.id === editingCommentId ? result.data : item
+        )
+      );
+    } else {
+      setComments(old => [...old, result.data]);
+    }
+
     setCommentText('');
+    setEditingCommentId(null);
+    setActiveCommentMenu(null);
+
+  } catch (error) {
+    console.error('Comment error:', error);
+    alert(error.message || 'Gagal menyimpan komentar.');
+  } finally {
+    setSending(false);
   }
+}
+
+async function deleteComment(commentId) {
+  const confirmed = window.confirm(
+    'Yakin ingin menghapus komentar ini?'
+  );
+
+  if (!confirmed) return;
+
+  try {
+    const { error } = await supabase
+      .from('surprise_comments')
+      .delete()
+      .eq('id', commentId)
+      .eq('created_by', session.user.id);
+
+    if (error) throw error;
+
+    setComments(old =>
+      old.filter(comment => comment.id !== commentId)
+    );
+
+    if (editingCommentId === commentId) {
+      setEditingCommentId(null);
+      setCommentText('');
+    }
+
+    setActiveCommentMenu(null);
+    notify('Komentar berhasil dihapus ♡');
+
+  } catch (error) {
+    console.error('Delete comment error:', error);
+    alert(error.message || 'Gagal menghapus komentar.');
+  }
+}
 
   return (
     <section className="inner-page">
@@ -723,23 +1230,118 @@ function Surprises({items,onAdd,session,relationship,profile}) {
 
       {items.length ? (
         <div className="surprise-list">
-          {items.map(x=>(
-            <motion.article
-              key={x.id}
-              className="surprise-card"
-              whileHover={{scale:1.03}}
-              whileTap={{scale:0.97}}
-              onClick={()=>openSurprise(x)}
-              style={{cursor:'pointer'}}
-            >
-              <span style={{fontSize:38}}>💌</span>
-              <div>
-                <h3>{x.title}</h3>
-                <p>Buka surat spesialmu ♡</p>
-              </div>
-              <span style={{marginLeft:'auto',color:'#BD7891'}}>♡</span>
-            </motion.article>
-          ))}
+{items.map(x=>(
+  <motion.article
+    key={x.id}
+    className="surprise-card"
+    whileHover={{scale:1.02}}
+    whileTap={{scale:0.98}}
+    onClick={()=>openSurprise(x)}
+    style={{
+      cursor:'pointer',
+      position:'relative'
+    }}
+  >
+    <span style={{fontSize:38}}>💌</span>
+
+    <div>
+      <h3>{x.title}</h3>
+      <p>Buka surat spesialmu ♡</p>
+    </div>
+
+    <span style={{
+      marginLeft:'auto',
+      color:'#BD7891'
+    }}>♡</span>
+
+    {x.created_by===session?.user?.id && (
+      <div
+        style={{
+          position:'absolute',
+          top:10,
+          right:10
+        }}
+        onClick={e=>e.stopPropagation()}
+      >
+        <button
+          type="button"
+         onClick={e=>{
+  e.stopPropagation();
+  setActiveMenu(activeMenu===x.id?null:x.id);
+}}
+          style={{
+            border:0,
+            background:'transparent',
+            color:'#9B5D76',
+            fontSize:23,
+            cursor:'pointer',
+            padding:'3px 8px'
+          }}
+        >
+          ⋮
+        </button>
+
+{activeMenu===x.id && (
+  <div
+    onClick={e=>e.stopPropagation()}
+    style={{
+      position:'absolute',
+      right:38,
+      top:5,
+      display:'flex',
+      flexDirection:'row',
+      alignItems:'center',
+      background:'#FFFCF8',
+      border:'1px solid #EBD9DE',
+      borderRadius:10,
+      boxShadow:'0 5px 18px rgba(120,70,90,0.15)',
+      zIndex:50,
+      overflow:'hidden',
+      whiteSpace:'nowrap'
+    }}
+  >
+    <button
+      type="button"
+      onClick={e=>{
+        e.stopPropagation();
+        setActiveMenu(null);
+        onEdit(x);
+      }}
+      style={{
+        padding:'10px 13px',
+        border:0,
+        background:'transparent',
+        color:'#9B5D76',
+        cursor:'pointer'
+      }}
+    >
+      ✏️ Edit
+    </button>
+
+    <button
+      type="button"
+      onClick={e=>{
+        e.stopPropagation();
+        setActiveMenu(null);
+        onDelete(x.id);
+      }}
+      style={{
+        padding:'10px 13px',
+        border:0,
+        borderLeft:'1px solid #EBD9DE',
+        background:'transparent',
+        color:'#C45D70',
+        cursor:'pointer'
+      }}
+    >
+      🗑️ Hapus
+    </button>
+  </div>
+)}
+      </div>
+    )}
+  </motion.article>
+))}
         </div>
       ) : (
         <div className="surprise-empty">
@@ -963,34 +1565,126 @@ function Surprises({items,onAdd,session,relationship,profile}) {
                       </p>
                     )}
 
-                    {comments.map(comment=>(
-                      <div key={comment.id} style={{
-                        background:'#F9F1F3',
-                        borderRadius:12,
-                        padding:13,
-                        marginBottom:12
-                      }}>
-                        <b style={{color:'#9B5D76'}}>
-                          {comment.sender_name || 'Someone special'}
-                        </b>
-                        <p style={{
-                          margin:'6px 0',
-                          whiteSpace:'pre-wrap',
-                          lineHeight:1.6
-                        }}>
-                          {comment.message}
-                        </p>
-                        <small style={{color:'#A98C96'}}>
-                          {new Date(comment.created_at).toLocaleString('id-ID')}
-                        </small>
-                      </div>
-                    ))}
+
+{comments.map(comment=>(
+  <div
+    key={comment.id}
+    style={{
+      background:'#F9F1F3',
+      borderRadius:12,
+      padding:13,
+      marginBottom:12,
+      position:'relative'
+    }}
+  >
+    <b style={{color:'#9B5D76'}}>
+      {comment.sender_name || 'Someone special'}
+    </b>
+
+    {comment.created_by===session?.user?.id && (
+      <div style={{
+        position:'absolute',
+        top:7,
+        right:8
+      }}>
+        <button
+          type="button"
+          onClick={()=>setActiveCommentMenu(
+            activeCommentMenu===comment.id
+              ? null
+              : comment.id
+          )}
+          style={{
+            border:0,
+            background:'transparent',
+            color:'#9B5D76',
+            fontSize:22,
+            cursor:'pointer'
+          }}
+        >
+          ⋮
+        </button>
+
+        {activeCommentMenu===comment.id && (
+          <div style={{
+            position:'absolute',
+            right:0,
+            top:30,
+            width:120,
+            background:'#FFFCF8',
+            border:'1px solid #EBD9DE',
+            borderRadius:10,
+            boxShadow:'0 5px 18px rgba(120,70,90,0.15)',
+            zIndex:20,
+            overflow:'hidden'
+          }}>
+            <button
+              type="button"
+              onClick={()=>{
+                setEditingCommentId(comment.id);
+                setCommentText(comment.message);
+                setActiveCommentMenu(null);
+              }}
+              style={{
+                display:'block',
+                width:'100%',
+                padding:11,
+                border:0,
+                background:'transparent',
+                color:'#9B5D76',
+                textAlign:'left',
+                cursor:'pointer'
+              }}
+            >
+              ✏️ Edit
+            </button>
+
+            <button
+              type="button"
+              onClick={()=>deleteComment(comment.id)}
+              style={{
+                display:'block',
+                width:'100%',
+                padding:11,
+                border:0,
+                borderTop:'1px solid #EBD9DE',
+                background:'transparent',
+                color:'#C45D70',
+                textAlign:'left',
+                cursor:'pointer'
+              }}
+            >
+              🗑️ Hapus
+            </button>
+          </div>
+        )}
+      </div>
+    )}
+
+    <p style={{
+      margin:'6px 0',
+      whiteSpace:'pre-wrap',
+      lineHeight:1.6
+    }}>
+      {comment.message}
+    </p>
+
+    <small style={{color:'#A98C96'}}>
+      {new Date(comment.created_at).toLocaleString('id-ID')}
+    </small>
+  </div>
+))}
+
 
                     <form onSubmit={sendComment}>
                       <textarea
                         value={commentText}
                         onChange={e=>setCommentText(e.target.value)}
-                        placeholder="Tulis balasan manismu di sini..."
+                        placeholder={
+  editingCommentId
+    ? "Edit balasanmu di sini..."
+    : "Tulis balasan manismu di sini..."
+}
                         rows={3}
                         style={{
                           width:'100%',
@@ -1004,15 +1698,39 @@ function Surprises({items,onAdd,session,relationship,profile}) {
                         }}
                       />
 
-                      <button
-                        className="primary"
-                        type="submit"
-                        disabled={sending || !commentText.trim()}
-                        style={{marginTop:10}}
-                      >
-                        {sending?'Mengirim...':'Kirim balasan ♡'}
-                      </button>
-                    </form>
+                      {editingCommentId && (
+  <button
+    type="button"
+    onClick={()=>{
+      setEditingCommentId(null);
+      setCommentText('');
+    }}
+    style={{
+      marginTop:10,
+      marginRight:10,
+      border:0,
+      background:'transparent',
+      color:'#9B5D76',
+      cursor:'pointer'
+    }}
+  >
+    Batal
+  </button>
+)}
+
+<button
+  className="primary"
+  type="submit"
+  disabled={sending || !commentText.trim()}
+  style={{marginTop:10}}
+>
+  {sending
+    ? 'Menyimpan...'
+    : editingCommentId
+    ? 'Simpan perubahan ♡'
+    : 'Kirim balasan ♡'}
+</button>
+</form>
                   </div>
                 </>
               )}
@@ -1021,15 +1739,21 @@ function Surprises({items,onAdd,session,relationship,profile}) {
         )}
       </AnimatePresence>
     </section>
-  );
-}
+  );}
 
 function PageTitle({eyebrow,title,sub,action}){return <div className="page-title"><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p>{sub}</p><button className="primary" onClick={action}><Plus size={16}/> Tambah baru</button></div>}
 function Empty({text}){return <div className="empty"><span>♡</span><p>{text}</p></div>}
 
-function Modal({type,close,save,senderName}){
-  const [title,setTitle]=useState('');
-  const [body,setBody]=useState('');
+function Modal({type,close,save,senderName,initialData,editId}){
+const [title,setTitle]=useState(initialData?.title || '');
+
+const [body,setBody]=useState(
+  type==='surprise'
+    ? initialData?.message || ''
+    : type==='letter'
+    ? initialData?.body || ''
+    : initialData?.description || ''
+);
   const [date,setDate]=useState(new Date().toISOString().slice(0,10));
   const [imageFile,setImageFile]=useState(null);
   const [imagePreview,setImagePreview]=useState('');
@@ -1070,7 +1794,7 @@ function Modal({type,close,save,senderName}){
       ? {title,description:body,event_date:date}
       : {title,message:body,imageFile};
 
-    save(c.table,values);
+    save(c.table,values,editId);
   }
 
   return (
@@ -1091,7 +1815,7 @@ function Modal({type,close,save,senderName}){
           A LITTLE SOMETHING FROM THE HEART
         </p>
 
-        <h2>{c.heading} ♡</h2>
+        <h2>{editId?'Edit kejutan':'Siapkan kejutan'} ♡</h2>
 
         <form onSubmit={submit}>
           <label>
@@ -1184,7 +1908,7 @@ function Modal({type,close,save,senderName}){
 
           <button className="primary wide" type="submit">
             <Send size={16}/>
-            Simpan dengan cinta
+            {editId?'Simpan perubahan ♡':'Simpan dengan cinta'}
           </button>
         </form>
       </motion.div>
