@@ -917,7 +917,7 @@ function Letters({items,onAdd,onEdit,onDelete,session}) {
       <PageTitle
         eyebrow="WORDS FROM THE HEART"
         title="Love letters"
-        sub="Hal-hal yang mungkin sulit diucapkan, kita simpan di sini."
+        sub="Setiap tulisan punya cerita, dan semuanya tentang kita."
         action={onAdd}
       />
 
@@ -1192,14 +1192,14 @@ function Journey({items,onAdd,onEdit,onDelete,session}) {
       <PageTitle
         eyebrow="EVERY CHAPTER MATTERS"
         title="Our journey"
-        sub="Perjalanan kecil yang membentuk cerita kita."
+        sub="Perjalanan panjang yang membentuk cerita kita."
         action={onAdd}
       />
 
       <div className="timeline">
         <div className="timeline-item">
           <span className="timeline-dot">♡</span>
-          <small>21 NOVEMBER 2024</small>
+          <small> MARET 2026</small>
           <h3>The beginning of us</h3>
           <p>Hari pertama dari banyak cerita yang akan datang.</p>
         </div>
