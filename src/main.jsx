@@ -947,6 +947,7 @@ function Letters({items,onAdd,onEdit,onDelete,session}) {
 
 function Moments({items,onAdd,onEdit,onDelete,session}) {
   const [openedMoment, setOpenedMoment] = useState(null);
+  const [activeMenu, setActiveMenu] = useState(null);
 
   return (
     <section className="inner-page">
@@ -979,23 +980,92 @@ function Moments({items,onAdd,onEdit,onDelete,session}) {
                   <h3>{x.title}</h3>
                   <p>{x.description}</p>
 
-                  {x.created_by === session?.user?.id && (
-                    <div className="content-actions">
-                      <button onClick={(e)=>{
-                        e.stopPropagation();
-                        onEdit(x);
-                      }}>
-                        Edit
-                      </button>
+{x.created_by === session?.user?.id && (
+  <div
+    className="content-actions"
+    style={{
+      position:'relative',
+      display:'flex',
+      justifyContent:'flex-end',
+      pointerEvents:'auto'
+    }}
+    onClick={(e)=>e.stopPropagation()}
+  >
+    <button
+      type="button"
+      onClick={()=>{
+        setActiveMenu(activeMenu === x.id ? null : x.id);
+      }}
+      style={{
+        border:0,
+        background:'transparent',
+        color:'#9B5D76',
+        fontSize:23,
+        cursor:'pointer',
+        padding:'2px 10px'
+      }}
+    >
+      ⋮
+    </button>
 
-                      <button onClick={(e)=>{
-                        e.stopPropagation();
-                        onDelete(x.id);
-                      }}>
-                        Hapus
-                      </button>
-                    </div>
-                  )}
+    {activeMenu === x.id && (
+      <div
+        style={{
+        position:'absolute',
+right:0,
+bottom:'100%',
+zIndex:999,
+          background:'#FFFCF8',
+          border:'1px solid #EBD9DE',
+          borderRadius:8,
+          padding:5,
+          minWidth:100,
+          boxShadow:'0 4px 12px rgba(120,70,90,0.12)'
+        }}
+      >
+        <button
+          type="button"
+          onClick={()=>{
+            setActiveMenu(null);
+            onEdit(x);
+          }}
+          style={{
+            display:'block',
+            width:'100%',
+            border:0,
+            background:'transparent',
+            color:'#9B5D76',
+            padding:'9px',
+            textAlign:'left',
+            cursor:'pointer'
+          }}
+        >
+          Edit
+        </button>
+
+        <button
+          type="button"
+          onClick={()=>{
+            setActiveMenu(null);
+            onDelete(x.id);
+          }}
+          style={{
+            display:'block',
+            width:'100%',
+            border:0,
+            background:'transparent',
+            color:'#C45B68',
+            padding:'9px',
+            textAlign:'left',
+            cursor:'pointer'
+          }}
+        >
+          Hapus
+        </button>
+      </div>
+    )}
+  </div>
+)}
                 </div>
               </article>
             ))}
