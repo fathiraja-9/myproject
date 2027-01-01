@@ -946,6 +946,8 @@ function Letters({items,onAdd,onEdit,onDelete,session}) {
 }
 
 function Moments({items,onAdd,onEdit,onDelete,session}) {
+  const [openedMoment, setOpenedMoment] = useState(null);
+
   return (
     <section className="inner-page">
       <PageTitle
@@ -957,26 +959,158 @@ function Moments({items,onAdd,onEdit,onDelete,session}) {
 
       {items.length ? (
         <div className="memory-grid">
-          {items.map(x => (
-            <article className="memory-card" key={x.id}>
-              {x.image_url && <img src={x.image_url} alt={x.title}/>}
-              <div>
-                <small>{x.moment_date||''}</small>
-                <h3>{x.title}</h3>
-                <p>{x.description}</p>
-
-                {x.created_by === session?.user?.id && (
-                  <div className="content-actions">
-                    <button onClick={()=>onEdit(x)}>Edit</button>
-                    <button onClick={()=>onDelete(x.id)}>Hapus</button>
-                  </div>
+          {[...items]
+            .sort((a,b) =>
+              (b.moment_date || '').localeCompare(a.moment_date || '')
+            )
+            .map(x => (
+              <article
+                className="memory-card"
+                key={x.id}
+                onClick={() => setOpenedMoment(x)}
+                style={{cursor:'pointer'}}
+              >
+                {x.image_url && (
+                  <img src={x.image_url} alt={x.title}/>
                 )}
-              </div>
-            </article>
-          ))}
+
+                <div>
+                  <small>{x.moment_date || ''}</small>
+                  <h3>{x.title}</h3>
+                  <p>{x.description}</p>
+
+                  {x.created_by === session?.user?.id && (
+                    <div className="content-actions">
+                      <button onClick={(e)=>{
+                        e.stopPropagation();
+                        onEdit(x);
+                      }}>
+                        Edit
+                      </button>
+
+                      <button onClick={(e)=>{
+                        e.stopPropagation();
+                        onDelete(x.id);
+                      }}>
+                        Hapus
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </article>
+            ))}
         </div>
       ) : (
         <Empty text="Belum ada foto atau cerita yang disimpan."/>
+      )}
+
+      {openedMoment && (
+        <div style={{
+          position:'fixed',
+          inset:0,
+          zIndex:9999,
+          background:'#F9F1F3',
+          overflowY:'auto',
+          color:'#684653'
+        }}>
+          <div style={{
+            minHeight:'100%',
+            maxWidth:850,
+            margin:'auto',
+            padding:'20px 22px 50px'
+          }}>
+            <button
+              onClick={()=>setOpenedMoment(null)}
+              style={{
+                border:0,
+                background:'transparent',
+                color:'#9B5D76',
+                fontSize:16,
+                cursor:'pointer',
+                padding:'10px 0'
+              }}
+            >
+              ← Kembali
+            </button>
+
+            <div style={{
+              background:'#FFFCF8',
+              border:'1px solid #EBD9DE',
+              borderRadius:12,
+              padding:'35px 25px',
+              marginTop:15,
+              boxShadow:'0 10px 35px rgba(120,70,90,0.08)',
+              textAlign:'center'
+            }}>
+              <div style={{fontSize:27,color:'#C27D98'}}>
+                ✿ ♡ ✿
+              </div>
+
+              <p style={{
+                fontSize:10,
+                letterSpacing:3,
+                color:'#B77B91'
+              }}>
+                A LITTLE MOMENT FOR YOU
+              </p>
+
+              <h1 style={{
+                fontFamily:'Georgia,serif',
+                fontWeight:500,
+                fontSize:30,
+                color:'#9B5D76',
+                margin:'20px 0'
+              }}>
+                {openedMoment.title}
+              </h1>
+
+              {openedMoment.image_url && (
+                <img
+                  src={openedMoment.image_url}
+                  alt={openedMoment.title}
+                  style={{
+                    width:'100%',
+                    maxHeight:480,
+                    objectFit:'contain',
+                    borderRadius:8,
+                    marginBottom:22
+                  }}
+                />
+              )}
+
+              <p style={{
+                textAlign:'left',
+                fontFamily:'Georgia,serif',
+                fontSize:17,
+                lineHeight:1.9,
+                whiteSpace:'pre-wrap'
+              }}>
+                {openedMoment.description}
+              </p>
+
+              <div style={{
+                borderTop:'1px solid #EBD9DE',
+                marginTop:30,
+                paddingTop:20
+              }}>
+                <p style={{
+                  fontStyle:'italic',
+                  color:'#B77B91'
+                }}>
+                  A moment to remember,
+                </p>
+
+                <h3 style={{
+                  fontFamily:'Georgia,serif',
+                  color:'#9B5D76',
+                  fontWeight:500
+                }}>
+                  {openedMoment.moment_date || ''} ♡
+                </h3>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );
